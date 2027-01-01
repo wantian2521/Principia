@@ -751,13 +751,15 @@ public final class OpticalWorld {
             if (fromInside) {
                 Outcome outcome = node.target == null ? Outcome.ESCAPED
                         : node.accepted ? Outcome.TRANSMITTED : Outcome.BLOCKED;
-                links.add(new Link(node.pos, node.face, Optional.ofNullable(node.target),
-                        node.distance, flux, outcome));
-                if (outcome == Outcome.BLOCKED) blocked = blocked.plus(flux);
-                else if (outcome == Outcome.ESCAPED) escaped = escaped.plus(flux);
-                else if (broken && !toInside) {
+                if (outcome == Outcome.TRANSMITTED && broken && !toInside) {
+                    // 跨观察断点的连接只计入边界，不放进当前段内部光路。
                     outflow = outflow.plus(flux);
                     boundaries.add(new Boundary(true, node.pos, node.face, node.target, flux));
+                } else {
+                    links.add(new Link(node.pos, node.face, Optional.ofNullable(node.target),
+                            node.distance, flux, outcome));
+                    if (outcome == Outcome.BLOCKED) blocked = blocked.plus(flux);
+                    else if (outcome == Outcome.ESCAPED) escaped = escaped.plus(flux);
                 }
             } else if (accepted && toInside && broken) {
                 inflow = inflow.plus(flux);

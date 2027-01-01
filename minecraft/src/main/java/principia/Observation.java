@@ -195,8 +195,8 @@ record Observation(ResourceLocation dimension, BlockPos target, int mask, List<R
         if (segment!=null) {
             for (var link : segment.links()) if (link.from().equals(p)
                     && world.isBreakpoint(link.from(),link.direction())) onBoundary=true;
-            for (var boundary : segment.boundaries()) if (!boundary.outgoing()
-                    && boundary.target().equals(p)) onBoundary=true;
+            for (var boundary : segment.boundaries()) if (boundary.from().equals(p)
+                    || boundary.target().equals(p)) onBoundary=true;
         }
         String kind=OpticalData.kindName(part.kind());
         String state=OpticalData.stateName(r.state());
@@ -239,14 +239,19 @@ record Observation(ResourceLocation dimension, BlockPos target, int mask, List<R
             for (var link : segment.links()) {
                 if (!link.from().equals(p) || !world.isBreakpoint(link.from(),link.direction())) continue;
                 String target=link.hit().map(hit -> block(hit).toShortString()).orElse("逸出");
-                rows.add(new Row(OPTICAL.color,fmt("断点出 %s → %s · %.2f W",
+                rows.add(new Row(OPTICAL.color,fmt("断点(段内) %s → %s · %.2f W",
                         facingShort(link.direction()),target,link.flux().total()),"",2));
             }
             for (var boundary : segment.boundaries()) {
-                if (boundary.outgoing() || !boundary.target().equals(p)) continue;
-                rows.add(new Row(OPTICAL.color,fmt("断点入 %s · %s → %s · %.2f W",
-                        facingShort(boundary.direction()),block(boundary.from()).toShortString(),
-                        block(boundary.target()).toShortString(),boundary.flux().total()),"",2));
+                if (boundary.outgoing() && boundary.from().equals(p)) {
+                    rows.add(new Row(OPTICAL.color,fmt("断点出 %s → %s · %.2f W",
+                            facingShort(boundary.direction()),block(boundary.target()).toShortString(),
+                            boundary.flux().total()),"",2));
+                } else if (!boundary.outgoing() && boundary.target().equals(p)) {
+                    rows.add(new Row(OPTICAL.color,fmt("断点入 %s · %s → %s · %.2f W",
+                            facingShort(boundary.direction()),block(boundary.from()).toShortString(),
+                            block(boundary.target()).toShortString(),boundary.flux().total()),"",2));
+                }
             }
         }
         return new Observation(level.dimension().location(),at,mask,List.copyOf(rows),null,null);

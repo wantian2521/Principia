@@ -20,7 +20,7 @@ record OpticalPanel(int containerId, BlockPos anchor, int state, int memberCount
                     int sourceCount, int sinkCount, double emitted, double inflow,
                     double absorbed, double blocked, double escaped, double outflow,
                     double unstable, boolean unstableFlag,
-                    List<Row> rows, List<LinkRow> links) implements CustomPacketPayload {
+                    List<Row> rows, List<LinkRow> links, List<LinkRow> boundaries) implements CustomPacketPayload {
     record Row(BlockPos pos, int kind, int state, double level, double incident,
                double outgoing, double absorbed, double storedJ, boolean ready,
                boolean hasSample, long sampleTick, double samplePower, double spotRadius,
@@ -81,17 +81,9 @@ record OpticalPanel(int containerId, BlockPos anchor, int state, int memberCount
             buf.writeDouble(row.capDose);
         }
         buf.writeVarInt(panel.links.size());
-        for (LinkRow link : panel.links) {
-            buf.writeBlockPos(link.from);
-            buf.writeByte(link.direction);
-            buf.writeNullable(link.hit.orElse(null), (out, pos) -> out.writeBlockPos(pos));
-            buf.writeVarInt(link.distance);
-            buf.writeDouble(link.flux);
-            buf.writeByte(link.outcome);
-            buf.writeBoolean(link.breakpoint);
-            buf.writeVarInt(link.actionIndex + 1);
-            buf.writeBoolean(link.pending);
-        }
+        for (LinkRow link : panel.links) writeLink(buf, link);
+        buf.writeVarInt(panel.boundaries.size());
+        for (LinkRow link : panel.boundaries) writeLink(buf, link);
     }, buf -> {
         int container = buf.readVarInt();
         BlockPos anchor = buf.readBlockPos();
@@ -142,23 +134,41 @@ record OpticalPanel(int containerId, BlockPos anchor, int state, int memberCount
         int linkCount = buf.readVarInt();
         if (linkCount < 0 || linkCount > MAX_LINKS) throw new IllegalArgumentException("optics links");
         List<LinkRow> links = new ArrayList<>(linkCount);
-        for (int i = 0; i < linkCount; i++) {
-            BlockPos from = buf.readBlockPos();
-            int direction = buf.readUnsignedByte();
-            BlockPos hit = buf.readNullable(in -> in.readBlockPos());
-            int distance = buf.readVarInt();
-            double flux = buf.readDouble();
-            int outcome = buf.readUnsignedByte();
-            boolean breakpoint = buf.readBoolean();
-            int actionIndex = buf.readVarInt() - 1;
-            boolean pending = buf.readBoolean();
-            links.add(new LinkRow(from, direction, Optional.ofNullable(hit), distance,
-                    flux, outcome, breakpoint, actionIndex, pending));
-        }
+        for (int i = 0; i < linkCount; i++) links.add(readLink(buf));
+        int boundaryCount = buf.readVarInt();
+        if (boundaryCount < 0 || boundaryCount > MAX_LINKS) throw new IllegalArgumentException("optics boundaries");
+        List<LinkRow> boundaries = new ArrayList<>(boundaryCount);
+        for (int i = 0; i < boundaryCount; i++) boundaries.add(readLink(buf));
         return new OpticalPanel(container, anchor, state, members, sources, sinks, emitted,
                 inflow, absorbed, blocked, escaped, outflow, unstable, unstableFlag,
-                List.copyOf(rows), List.copyOf(links));
+                List.copyOf(rows), List.copyOf(links), List.copyOf(boundaries));
     });
+
+    private static void writeLink(FriendlyByteBuf buf, LinkRow link) {
+        buf.writeBlockPos(link.from);
+        buf.writeByte(link.direction);
+        buf.writeNullable(link.hit.orElse(null), (out, pos) -> out.writeBlockPos(pos));
+        buf.writeVarInt(link.distance);
+        buf.writeDouble(link.flux);
+        buf.writeByte(link.outcome);
+        buf.writeBoolean(link.breakpoint);
+        buf.writeVarInt(link.actionIndex + 1);
+        buf.writeBoolean(link.pending);
+    }
+
+    private static LinkRow readLink(FriendlyByteBuf buf) {
+        BlockPos from = buf.readBlockPos();
+        int direction = buf.readUnsignedByte();
+        BlockPos hit = buf.readNullable(in -> in.readBlockPos());
+        int distance = buf.readVarInt();
+        double flux = buf.readDouble();
+        int outcome = buf.readUnsignedByte();
+        boolean breakpoint = buf.readBoolean();
+        int actionIndex = buf.readVarInt() - 1;
+        boolean pending = buf.readBoolean();
+        return new LinkRow(from, direction, Optional.ofNullable(hit), distance,
+                flux, outcome, breakpoint, actionIndex, pending);
+    }
 
     private static void writeSpectrum(FriendlyByteBuf buf, Spectrum spectrum) {
         for (int band = 0; band < Spectrum.BANDS; band++) buf.writeDouble(spectrum.band(band));
@@ -190,7 +200,7 @@ record OpticalPanel(int containerId, BlockPos anchor, int state, int memberCount
     }
 
     static OpticalPanel of(int containerId, OpticalWorld world, OpticalWorld.Segment segment,
-                           Set<Integer> pendingLinks) {
+                           Set<Integer> pendingLinks, Set<Integer> pendingBoundaries) {
         List<Row> rows = new ArrayList<>();
         int sources = 0, sinks = 0;
         for (OpticalWorld.Member member : segment.members()) {
@@ -225,11 +235,14 @@ record OpticalPanel(int containerId, BlockPos anchor, int state, int memberCount
                     linkIndex, pendingLinks.contains(linkIndex)));
             linkIndex++;
         }
+        List<LinkRow> boundaries = new ArrayList<>();
+        int boundaryIndex = 0;
         for (OpticalWorld.Boundary boundary : segment.boundaries()) {
-            if (boundary.outgoing()) continue;
-            links.add(new LinkRow(OpticalData.block(boundary.from()), boundary.direction().ordinal(),
+            boundaries.add(new LinkRow(OpticalData.block(boundary.from()), boundary.direction().ordinal(),
                     Optional.of(OpticalData.block(boundary.target())), 0, boundary.flux().total(),
-                    OpticalWorld.Outcome.TRANSMITTED.ordinal(), true, -1, false));
+                    OpticalWorld.Outcome.TRANSMITTED.ordinal(), true, boundaryIndex,
+                    pendingBoundaries.contains(boundaryIndex)));
+            boundaryIndex++;
         }
         int state;
         if (segment.unstable()) state = OpticalWorld.State.UNSTABLE.ordinal();
@@ -242,6 +255,6 @@ record OpticalPanel(int containerId, BlockPos anchor, int state, int memberCount
                 balance.emitted().total(), balance.inflow().total(),
                 balance.absorbed().total(), balance.blocked().total(),
                 balance.escaped().total(), balance.outflow().total(),
-                balance.unstable().total(), segment.unstable(), List.copyOf(rows), List.copyOf(links));
+                balance.unstable().total(), segment.unstable(), List.copyOf(rows), List.copyOf(links), List.copyOf(boundaries));
     }
 }

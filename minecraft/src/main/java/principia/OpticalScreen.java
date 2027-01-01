@@ -23,13 +23,14 @@ import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 public final class OpticalScreen extends AbstractContainerScreen<OpticalMenu> {
     private static final int WHITE = 0xffedf6f4, DIM = 0xffa4b9c4, TEAL = 0xff71ece3, BRASS = 0xffffbd66;
     private static final int ROWS = 6, ROW_START = 68, ROW_H = 22;
-    private static final String[] TABS = {"总览", "光路", "元件"};
+    private static final String[] TABS = {"总览", "光路", "元件", "断点"};
     private OpticalPanel panel;
     private int tab, page;
     private Button[] tabButtons;
     private Button prev, next, apply, discard;
     private final Button[][] rowButtons = new Button[ROWS][2];
     private final Button[] linkButtons = new Button[ROWS];
+    private final Button[] boundaryButtons = new Button[ROWS];
 
     @SubscribeEvent
     public static void register(RegisterMenuScreensEvent event) {
@@ -91,6 +92,13 @@ public final class OpticalScreen extends AbstractContainerScreen<OpticalMenu> {
                     if (action >= 0) send(OpticalMenu.BREAK_STAGE + action);
                 }
             }).bounds(leftPos + 286, topPos + ROW_START + i * ROW_H + 2, 66, 18).build());
+            boundaryButtons[i] = addRenderableWidget(Button.builder(Component.literal("取消断点"), b -> {
+                int boundaryRow = page * ROWS + row;
+                if (panel != null && boundaryRow < panel.boundaries().size()) {
+                    int action = panel.boundaries().get(boundaryRow).actionIndex();
+                    if (action >= 0) send(OpticalMenu.BOUNDARY_STAGE + action);
+                }
+            }).bounds(leftPos + 286, topPos + ROW_START + i * ROW_H + 2, 66, 18).build());
         }
         updateControls();
     }
@@ -113,7 +121,8 @@ public final class OpticalScreen extends AbstractContainerScreen<OpticalMenu> {
         return switch (tab) {
             case 0 -> endpoints().size();
             case 1 -> panel.links().size();
-            default -> panel.rows().size();
+            case 2 -> panel.rows().size();
+            default -> panel.boundaries().size();
         };
     }
 
@@ -130,6 +139,7 @@ public final class OpticalScreen extends AbstractContainerScreen<OpticalMenu> {
         if (panel == null) {
             for (Button[] pair : rowButtons) for (Button b : pair) b.visible = false;
             for (Button b : linkButtons) b.visible = false;
+            for (Button b : boundaryButtons) b.visible = false;
             prev.active = false;
             next.active = false;
             apply.active = false;
@@ -159,9 +169,19 @@ public final class OpticalScreen extends AbstractContainerScreen<OpticalMenu> {
                 linkButtons[i].setMessage(Component.literal(link.pending() ? "撤销"
                         : link.breakpoint() ? "取消断点" : "断点"));
             }
+            boolean showBoundary = tab == 3 && index < panel.boundaries().size()
+                    && panel.boundaries().get(index).actionIndex() >= 0;
+            boundaryButtons[i].visible = showBoundary;
+            boundaryButtons[i].active = showBoundary;
+            if (showBoundary) {
+                OpticalPanel.LinkRow boundary = panel.boundaries().get(index);
+                boundaryButtons[i].setMessage(Component.literal(
+                        boundary.pending() ? "撤销" : "取消断点"));
+            }
         }
         int pending = 0;
         for (OpticalPanel.LinkRow link : panel.links()) if (link.pending()) pending++;
+        for (OpticalPanel.LinkRow boundary : panel.boundaries()) if (boundary.pending()) pending++;
         apply.active = pending > 0;
         discard.active = pending > 0;
         apply.setMessage(Component.literal(pending > 0 ? "保存应用(" + pending + ")" : "保存应用"));
@@ -339,7 +359,7 @@ public final class OpticalScreen extends AbstractContainerScreen<OpticalMenu> {
                         link.flux(), link.distance(), outcome(link.outcome())), 12, y + 10, DIM, 330);
             }
             if (current.links().isEmpty()) text(g, "没有光路连接", 12, ROW_START, DIM, 300);
-        } else {
+        } else if (tab == 2) {
             for (int i = 0; i < ROWS && start + i < current.rows().size(); i++) {
                 OpticalPanel.Row row = current.rows().get(start + i);
                 int y = ROW_START + i * ROW_H;
@@ -349,6 +369,18 @@ public final class OpticalScreen extends AbstractContainerScreen<OpticalMenu> {
                 text(g, secondLine(row), 12, y + 10, DIM, 266);
             }
             if (current.rows().isEmpty()) text(g, "网络为空", 12, ROW_START, DIM, 300);
+        } else {
+            for (int i = 0; i < ROWS && start + i < current.boundaries().size(); i++) {
+                OpticalPanel.LinkRow boundary = current.boundaries().get(start + i);
+                int y = ROW_START + i * ROW_H;
+                String target = boundary.hit().map(OpticalScreen::loc).orElse("?");
+                String mark = boundary.pending() ? " [待取消]" : " [断点]";
+                text(g, loc(boundary.from()) + " " + direction(boundary.direction()) + " → " + target + mark,
+                        12, y, BRASS, 330);
+                text(g, String.format(Locale.ROOT, "通量 %.2f W · 光路边界连接", boundary.flux()),
+                        12, y + 10, DIM, 330);
+            }
+            if (current.boundaries().isEmpty()) text(g, "当前分段没有断点边界", 12, ROW_START, DIM, 300);
         }
         String pageText = (page + 1) + " / " + maxPage();
         text(g, pageText, 108, 212, DIM, 60);
